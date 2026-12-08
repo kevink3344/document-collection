@@ -23,6 +23,37 @@ function formatChoiceAnswer(value: string): string {
   return text ? `Other: ${text}` : 'Other'
 }
 
+/**
+ * Matrix answers are stored as `{"<rowIndex>":"<columnLabel>"}`. Exports render
+ * them as `Row label: Answer; ...` so the row index is never shown on its own.
+ */
+function formatMatrixAnswer(value: string, matrixConfig: string | null | undefined): string {
+  let responses: Record<string, string>
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return value
+    responses = parsed as Record<string, string>
+  } catch {
+    return value
+  }
+
+  let rows: string[] = []
+  if (matrixConfig) {
+    try {
+      const config = JSON.parse(matrixConfig) as { rows?: unknown }
+      if (Array.isArray(config?.rows)) rows = config.rows.map(String)
+    } catch {
+      // No usable config — fall back to row positions.
+    }
+  }
+
+  return Object.entries(responses)
+    .filter(([, answer]) => typeof answer === 'string' && answer !== '')
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([rowIdx, answer]) => `${rows[Number(rowIdx)] ?? `Row ${Number(rowIdx) + 1}`}: ${answer}`)
+    .join('; ')
+}
+
 // ── Types ─────────────────────────────────────────────────────
 
 interface ExportColumn {
@@ -316,6 +347,22 @@ async function buildExportTable(
     if (field.field_key) fieldTypeByKey.set(field.field_key, field.type)
   }
 
+  // field_key → matrix config (stored as JSON in options[0]) so matrix answers
+  // can be exported with their real row labels.
+  const matrixConfigByKey = new Map<string, string | null>()
+  if (fields.some(field => field.type === 'matrix_likert_scale')) {
+    const matrixRows = await db.queryAll<{ field_key: string | null; options: string | null }>(
+      `SELECT field_key, options FROM collection_fields
+       WHERE collection_id = ? AND type = 'matrix_likert_scale'`,
+      [collectionId]
+    )
+    for (const row of matrixRows) {
+      if (!row.field_key) continue
+      const options = safeJsonParse<unknown>(row.options, null)
+      matrixConfigByKey.set(row.field_key, Array.isArray(options) && typeof options[0] === 'string' ? options[0] : null)
+    }
+  }
+
   let ticketResponses: DbTicketResponse[] = []
   let ticketValues = new Map<number, Map<number, string | null>>()
   let ticketFieldTypeById = new Map<number, string>()
@@ -373,7 +420,7 @@ async function buildExportTable(
         default: {
           // key is field_key (e.g. a UUID or human slug) from buildSchema
           const type = fieldTypeByKey.get(key) ?? 'short_text'
-          return formatFieldValueForCsv(type, submissionValues.get(key) ?? null)
+          return formatFieldValueForCsv(type, submissionValues.get(key) ?? null, matrixConfigByKey.get(key))
         }
       }
     })
@@ -416,10 +463,12 @@ function toCsvCell(value: string): string {
   return value
 }
 
-function formatFieldValueForCsv(type: string, value: string | null): string {
+function formatFieldValueForCsv(type: string, value: string | null, matrixConfig?: string | null): string {
   const raw = value ?? ''
   if (!raw) return raw
   switch (type) {
+    case 'matrix_likert_scale':
+      return formatMatrixAnswer(raw, matrixConfig)
     case 'multiple_choice': {
       try {
         const items = JSON.parse(raw) as string[]
