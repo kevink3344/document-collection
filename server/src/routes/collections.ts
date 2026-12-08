@@ -2039,13 +2039,15 @@ router.post('/public/:slug/responses', optionalAuthenticateToken, async (req: Re
               displayValue = Array.isArray(arr)
                 ? arr
                     .map(item =>
-                      item.startsWith('__DCP_OTHER__::') ? item.slice('__DCP_OTHER__::'.length) : item
+                      item.startsWith('__DCP_OTHER__::')
+                        ? `Other: ${item.slice('__DCP_OTHER__::'.length)}`
+                        : item
                     )
                     .join(', ')
                 : displayValue
             } catch { /* use raw */ }
           } else if (displayValue.startsWith('__DCP_OTHER__::')) {
-            displayValue = displayValue.slice('__DCP_OTHER__::'.length)
+            displayValue = `Other: ${displayValue.slice('__DCP_OTHER__::'.length)}`
           }
           if (!displayValue.trim()) continue
           answerLines.push(`${field.label}\n${displayValue}`)

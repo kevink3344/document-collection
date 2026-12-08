@@ -1,4 +1,5 @@
 import { parseAttachmentValue } from '../utils/attachmentValue'
+import { formatChoiceAnswer } from '../utils/otherResponse'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Calendar, ClipboardList, Clipboard, LayoutGrid, Lock, LockOpen, Mail, MessageSquare, Save, Table2, Tag, Ticket, Trash2, User as UserIcon, Download, X } from 'lucide-react'
@@ -20,6 +21,7 @@ import type {
   Collection,
   CollectionField,
   CollectionResponse,
+  MatrixLikertConfig,
   SubmissionComment,
   TicketField,
   TicketResponse,
@@ -447,6 +449,62 @@ function TrendlineChart({ responses }: { responses: CollectionResponse[] }) {
   )
 }
 
+/**
+ * Matrix answers are stored as `{"<rowIndex>":"<columnLabel>"}`. Without the
+ * config we can only fall back to the row position, so callers that have the
+ * field should pass it in to get the real row labels.
+ */
+function parseMatrixAnswers(
+  value: string,
+  field?: CollectionField,
+): Array<{ label: string; answer: string }> {
+  let responses: Record<string, string>
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return []
+    responses = parsed as Record<string, string>
+  } catch {
+    return []
+  }
+
+  const first = field?.options?.[0]
+  let rows: string[] = []
+  if (typeof first === 'string' && first.startsWith('{')) {
+    try {
+      const config = JSON.parse(first) as MatrixLikertConfig
+      if (Array.isArray(config?.rows)) rows = config.rows
+    } catch {
+      // No usable config — fall back to row positions.
+    }
+  }
+
+  return Object.entries(responses)
+    .filter(([, answer]) => typeof answer === 'string' && answer !== '')
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([rowIdx, answer]) => ({
+      label: rows[Number(rowIdx)] ?? `Row ${Number(rowIdx) + 1}`,
+      answer,
+    }))
+}
+
+function renderMatrixAnswers(answers: Array<{ label: string; answer: string }>) {
+  if (answers.length === 0) {
+    return <p className="text-sm text-[#94A3B8]">No value submitted</p>
+  }
+  return (
+    <ul className="space-y-0.5">
+      {answers.map(({ label, answer }) => (
+        <li key={label} className="flex items-start gap-1.5 text-sm text-[#1E293B] dark:text-[#F1F5F9]">
+          <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#64748B] shrink-0" />
+          <span>
+            {label}: <span className="font-medium">{answer}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function renderResponseValue(field: CollectionField | undefined, value: string | null) {
   const raw = value ?? ''
   if (!raw) {
@@ -462,7 +520,7 @@ function renderResponseValue(field: CollectionField | undefined, value: string |
             {items.map((item, i) => (
               <li key={i} className="flex items-start gap-1.5 text-sm text-[#1E293B] dark:text-[#F1F5F9]">
                 <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#64748B] shrink-0" />
-                {item}
+                {formatChoiceAnswer(item)}
               </li>
             ))}
           </ul>
@@ -471,6 +529,14 @@ function renderResponseValue(field: CollectionField | undefined, value: string |
     } catch {
       // Fall through to raw rendering.
     }
+  }
+
+  if (field?.type === 'single_choice') {
+    return <p className="text-sm text-[#1E293B] dark:text-[#F1F5F9]">{formatChoiceAnswer(raw)}</p>
+  }
+
+  if (field?.type === 'matrix_likert_scale') {
+    return renderMatrixAnswers(parseMatrixAnswers(raw, field))
   }
 
   if (field?.type === 'confirmation') {
@@ -631,11 +697,15 @@ function renderTicketHistoryValue(fieldType: string | null | undefined, value: s
     try {
       const items = JSON.parse(raw) as string[]
       if (Array.isArray(items)) {
-        return <span className="text-sm text-[#1E293B] dark:text-[#F1F5F9]">{items.join(', ') || 'Empty'}</span>
+        return <span className="text-sm text-[#1E293B] dark:text-[#F1F5F9]">{items.map(formatChoiceAnswer).join(', ') || 'Empty'}</span>
       }
     } catch {
       // Fall back to raw rendering.
     }
+  }
+
+  if (fieldType === 'single_choice') {
+    return <span className="text-sm text-[#1E293B] dark:text-[#F1F5F9]">{formatChoiceAnswer(raw)}</span>
   }
 
   if (fieldType === 'confirmation') {
@@ -716,11 +786,7 @@ function renderTicketHistoryValue(fieldType: string | null | undefined, value: s
   }
 
   if (fieldType === 'matrix_likert_scale') {
-    return (
-      <pre className="text-xs text-[#1E293B] dark:text-[#F1F5F9] whitespace-pre-wrap break-words font-mono bg-[#F8FAFC] dark:bg-[#0F172A] rounded p-2 border border-[#E2E8F0] dark:border-[#334155]">
-        {raw}
-      </pre>
-    )
+    return renderMatrixAnswers(parseMatrixAnswers(raw, field as CollectionField | undefined))
   }
 
   return <span className="text-sm text-[#1E293B] dark:text-[#F1F5F9] whitespace-pre-wrap break-words">{raw}</span>
@@ -776,7 +842,7 @@ function formatResponseValueForCsv(field: CollectionField | undefined, rawValue:
     case 'multiple_choice': {
       try {
         const selections = JSON.parse(value) as string[]
-        return Array.isArray(selections) ? selections.join('; ') : value
+        return Array.isArray(selections) ? selections.map(formatChoiceAnswer).join('; ') : value
       } catch {
         return value
       }
@@ -808,7 +874,7 @@ function formatTicketFieldValueForCsv(field: TicketField | undefined, value: str
     case 'multiple_choice': {
       try {
         const items = JSON.parse(raw) as string[]
-        return Array.isArray(items) ? items.join('; ') : raw
+        return Array.isArray(items) ? items.map(formatChoiceAnswer).join('; ') : raw
       } catch {
         return raw
       }
@@ -1642,14 +1708,15 @@ export default function RecordsPage() {
         switch (field.type) {
           case 'single_choice': {
             const counts = new Map<string, number>()
-            ;(field.options ?? []).forEach(option => counts.set(option, 0))
+            ;(field.options ?? []).forEach(option => counts.set(formatChoiceAnswer(option), 0))
 
             let answeredCount = 0
             responses.forEach(response => {
               const raw = fieldValues.get(response.id)
               if (hasMeaningfulValue(raw)) {
                 answeredCount += 1
-                counts.set(raw as string, (counts.get(raw as string) ?? 0) + 1)
+                const label = formatChoiceAnswer(raw as string)
+                counts.set(label, (counts.get(label) ?? 0) + 1)
               }
             })
 
@@ -1682,7 +1749,7 @@ export default function RecordsPage() {
 
           case 'multiple_choice': {
             const counts = new Map<string, number>()
-            ;(field.options ?? []).forEach(option => counts.set(option, 0))
+            ;(field.options ?? []).forEach(option => counts.set(formatChoiceAnswer(option), 0))
 
             responses.forEach(response => {
               const raw = fieldValues.get(response.id)
@@ -1691,7 +1758,8 @@ export default function RecordsPage() {
                 const selections = JSON.parse(raw as string) as string[]
                 if (!Array.isArray(selections)) return
                 selections.forEach(selection => {
-                  counts.set(selection, (counts.get(selection) ?? 0) + 1)
+                  const label = formatChoiceAnswer(selection)
+                  counts.set(label, (counts.get(label) ?? 0) + 1)
                 })
               } catch {
                 // Ignore malformed multi-choice values.
@@ -2173,7 +2241,19 @@ export default function RecordsPage() {
             )
           }
           if (f.type === 'custom_table') return '[Table]'
+          if (f.type === 'matrix_likert_scale') {
+            return parseMatrixAnswers(raw, f).map(({ label, answer }) => `${label}: ${answer}`).join('; ') || '—'
+          }
           if (f.type === 'confirmation') return raw === 'true' ? 'Yes' : 'No'
+          if (f.type === 'single_choice') return formatChoiceAnswer(raw)
+          if (f.type === 'multiple_choice') {
+            try {
+              const items = JSON.parse(raw) as string[]
+              if (Array.isArray(items)) return items.map(formatChoiceAnswer).join('; ')
+            } catch {
+              // Fall back to the raw value.
+            }
+          }
           return raw
         }
 

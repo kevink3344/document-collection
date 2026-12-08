@@ -11,6 +11,18 @@ import {
 
 const router = Router()
 
+// ── "Other" answers ───────────────────────────────────────────
+// Stored as `__DCP_OTHER__::<typed text>`; the prefix is internal and must not
+// appear in exported files.
+
+const OTHER_RESPONSE_PREFIX = '__DCP_OTHER__::'
+
+function formatChoiceAnswer(value: string): string {
+  if (!value.startsWith(OTHER_RESPONSE_PREFIX)) return value
+  const text = value.slice(OTHER_RESPONSE_PREFIX.length).trim()
+  return text ? `Other: ${text}` : 'Other'
+}
+
 // ── Types ─────────────────────────────────────────────────────
 
 interface ExportColumn {
@@ -411,11 +423,13 @@ function formatFieldValueForCsv(type: string, value: string | null): string {
     case 'multiple_choice': {
       try {
         const items = JSON.parse(raw) as string[]
-        return Array.isArray(items) ? items.join('; ') : raw
+        return Array.isArray(items) ? items.map(formatChoiceAnswer).join('; ') : formatChoiceAnswer(raw)
       } catch {
-        return raw
+        return formatChoiceAnswer(raw)
       }
     }
+    case 'single_choice':
+      return formatChoiceAnswer(raw)
     case 'confirmation':
       return raw === 'true' ? 'Confirmed' : 'Not confirmed'
     case 'signature':

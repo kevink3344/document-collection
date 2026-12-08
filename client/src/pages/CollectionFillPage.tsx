@@ -11,6 +11,7 @@ import { isLegacyAttachmentValue, parseAttachmentValue, stringifyAttachmentValue
 import { toEmbedUrl } from '../utils/docPreviewUrl'
 import { getDocumentEmbedUrl, parseDocumentFieldConfig } from '../utils/documentField'
 import { sanitizeRichText } from '../utils/richText'
+import { OTHER_RESPONSE_PREFIX, decodeOtherResponse, formatChoiceAnswer, isOtherResponse } from '../utils/otherResponse'
 import { PLACEHOLDER_COVER_URL, getCoverPhotoKind } from '../utils/coverPhoto'
 import { useAuth } from '../contexts/AuthContext'
 import RichTextEditor from '../components/common/RichTextEditor'
@@ -27,7 +28,6 @@ const INPUT =
 const LABEL = 'block text-sm font-medium text-[#1E293B] dark:text-[#F1F5F9] mb-1'
 const MAX_ATTACHMENTS_PER_FIELD = 5
 const OTHER_OPTION_MARKER = '__DCP_OTHER_OPTION__'
-const OTHER_RESPONSE_PREFIX = '__DCP_OTHER__::'
 
 function normalizePage(page: number | string | null | undefined): number {
   const n = typeof page === 'number' ? page : Number(page)
@@ -82,17 +82,6 @@ function hasOtherOption(field: CollectionField): boolean {
 function encodeOtherResponse(text: string): string {
   return `${OTHER_RESPONSE_PREFIX}${text}`
 }
-
-function decodeOtherResponse(value: string): string {
-  return value.startsWith(OTHER_RESPONSE_PREFIX)
-    ? value.slice(OTHER_RESPONSE_PREFIX.length)
-    : ''
-}
-
-function isOtherResponse(value: string): boolean {
-  return value.startsWith(OTHER_RESPONSE_PREFIX)
-}
-
 function formatAttachmentSize(sizeBytes: number): string {
   if (sizeBytes < 1024) return `${sizeBytes} B`
   if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`
@@ -1485,7 +1474,7 @@ export default function CollectionFillPage() {
           return (
             <ul className="space-y-1 text-sm text-[#1E293B] dark:text-[#F1F5F9]">
               {items.map((item, index) => (
-                <li key={`${field.id}-${index}`}>{isOtherResponse(item) ? decodeOtherResponse(item) : item}</li>
+                <li key={`${field.id}-${index}`}>{formatChoiceAnswer(item)}</li>
               ))}
             </ul>
           )
@@ -1494,7 +1483,7 @@ export default function CollectionFillPage() {
         }
       }
       case 'single_choice':
-        return <span className="text-sm text-[#1E293B] dark:text-[#F1F5F9]">{isOtherResponse(value) ? decodeOtherResponse(value) : value}</span>
+        return <span className="text-sm text-[#1E293B] dark:text-[#F1F5F9]">{formatChoiceAnswer(value)}</span>
       case 'confirmation':
         return <span className="text-sm text-[#1E293B] dark:text-[#F1F5F9]">{value === 'true' ? 'Confirmed' : 'Not confirmed'}</span>
       case 'signature':

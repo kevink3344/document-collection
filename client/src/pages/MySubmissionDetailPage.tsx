@@ -5,6 +5,7 @@ import { getMySubmission, type MySubmissionDetail } from '../api/mySubmissions'
 import { getCategoryColorClasses } from '../utils/categoryColors'
 import { timeAgo } from '../utils/timeAgo'
 import { parseAttachmentValue } from '../utils/attachmentValue'
+import { formatChoiceAnswer } from '../utils/otherResponse'
 
 function ReadOnlyField({
   label,
@@ -34,13 +35,13 @@ function ReadOnlyField({
               {items.map((item, i) => (
                 <li key={i} className="flex items-center gap-1.5 text-sm text-[#1E293B] dark:text-[#F1F5F9]">
                   <CheckSquare size={13} className="text-[#2563EB] shrink-0" />
-                  {item}
+                  {formatChoiceAnswer(item)}
                 </li>
               ))}
             </ul>
           )
         } catch {
-          return <span className={VALUE}>{value}</span>
+          return <span className={VALUE}>{formatChoiceAnswer(value)}</span>
         }
       }
       case 'matrix_likert_scale': {
@@ -175,7 +176,7 @@ function ReadOnlyField({
         )
       }
       default:
-        return <span className={VALUE}>{value}</span>
+        return <span className={VALUE}>{formatChoiceAnswer(value)}</span>
     }
   }
 
