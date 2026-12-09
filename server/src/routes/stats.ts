@@ -100,7 +100,7 @@ router.get('/trend', authenticateToken, async (req: Request, res: Response): Pro
       ? `DATEADD(day, -${TREND_DAYS - 1}, GETUTCDATE())`
       : `date('now', '-${TREND_DAYS - 1} days')`
     const trendDateToStr = getDialect() === 'sqlserver'
-      ? (col: string) => `CONVERT(varchar(10), ${col}, 120)`
+      ? (col: string) => `CONVERT(varchar(10), TRY_CONVERT(datetime2, ${col}), 120)`
       : (col: string) => `date(${col})`
 
     const rows = await db.queryAll<{ date: string; category: string; count: number }>(
@@ -220,8 +220,11 @@ router.get('/reports', authenticateToken, async (req: Request, res: Response): P
 
     const isSqlServer = getDialect() === 'sqlserver'
     const dateToStr = isSqlServer
-      ? (col: string) => `CONVERT(varchar(10), ${col}, 120)`
+      ? (col: string) => `CONVERT(varchar(10), TRY_CONVERT(datetime2, ${col}), 120)`
       : (col: string) => `date(${col})`
+    // submitted_at is NVARCHAR in SQL Server, so range filters must compare as
+    // dates — comparing the text to a DATE only works by collation luck.
+    const submittedAtDate = isSqlServer ? 'TRY_CONVERT(datetime2, cr.submitted_at)' : 'cr.submitted_at'
 
     // ── Date range resolution ─────────────────────────────────
     const startDateRaw = req.query.startDate as string | undefined
@@ -248,11 +251,11 @@ router.get('/reports', authenticateToken, async (req: Request, res: Response): P
         : null
     }
 
-    const upperClause = dateUpperBound ? ` AND cr.submitted_at <= ${dateUpperBound}` : ''
+    const upperClause = dateUpperBound ? ` AND ${submittedAtDate} <= ${dateUpperBound}` : ''
 
     // ── KPI ─────────────────────────────────────────────────
     const subWhere = dateThreshold
-      ? `WHERE ${!isAdministrator(context!) && context?.organizationId ? 'c.organization_id = ? AND ' : !isAdministrator(context!) ? '1 = 0 AND ' : ''}cr.submitted_at >= ${dateThreshold}${upperClause}`
+      ? `WHERE ${!isAdministrator(context!) && context?.organizationId ? 'c.organization_id = ? AND ' : !isAdministrator(context!) ? '1 = 0 AND ' : ''}${submittedAtDate} >= ${dateThreshold}${upperClause}`
       : (!isAdministrator(context!) && context?.organizationId ? 'WHERE c.organization_id = ?' : !isAdministrator(context!) ? 'WHERE 1 = 0' : '')
     const totalRow2 = await db.queryOne<{ totalSubmissions: number | string }>(
         `SELECT COUNT(*) AS totalSubmissions FROM collection_responses cr JOIN collections c ON c.id = cr.collection_id ${subWhere}`,
@@ -289,7 +292,7 @@ router.get('/reports', authenticateToken, async (req: Request, res: Response): P
 
     // ── Collection performance ───────────────────────────────
     const crJoinCond = dateThreshold
-      ? `ON cr.collection_id = c.id AND cr.submitted_at >= ${dateThreshold}${upperClause.replace('cr.submitted_at', 'cr.submitted_at')}`
+      ? `ON cr.collection_id = c.id AND ${submittedAtDate} >= ${dateThreshold}${upperClause}`
       : `ON cr.collection_id = c.id`
 
     const collectionPerformance = await db.queryAll<{
@@ -325,7 +328,7 @@ router.get('/reports', authenticateToken, async (req: Request, res: Response): P
 
     // ── User activity (admin only) ───────────────────────────
     const crUserJoinCond = dateThreshold
-      ? `ON cr.respondent_email = u.email AND cr.submitted_at >= ${dateThreshold}${upperClause}`
+      ? `ON cr.respondent_email = u.email AND ${submittedAtDate} >= ${dateThreshold}${upperClause}`
       : `ON cr.respondent_email = u.email`
 
     // Super admins see all users; org admins only see users in their own organization
@@ -481,7 +484,7 @@ router.post('/reports/summary-ai', authenticateToken, async (req: Request, res: 
         : 0
 
     const aiDateToStr = getDialect() === 'sqlserver'
-      ? (col: string) => `CONVERT(varchar(10), ${col}, 120)`
+      ? (col: string) => `CONVERT(varchar(10), TRY_CONVERT(datetime2, ${col}), 120)`
       : (col: string) => `date(${col})`
 
     const submissionsOverTime2 = await db.queryAll<{ date: string; count: number }>(
