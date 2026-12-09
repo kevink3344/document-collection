@@ -22,7 +22,19 @@ type SortDir = 'asc' | 'desc'
 
 function fmtDate(iso: string | null): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  // SQL Server timestamps are UTC but come back without a zone suffix ("2026-05-13 10:51:11").
+  const normalized = /[TZ]/.test(iso) ? iso : iso.replace(' ', 'T') + 'Z'
+  const date = new Date(normalized)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+// Day buckets from the API are calendar dates ("YYYY-MM-DD"). Parse them as local
+// dates so the label never shifts a day in timezones behind UTC.
+function fmtDayLabel(day: string): string {
+  const date = new Date(day.slice(0, 10) + 'T00:00:00')
+  if (Number.isNaN(date.getTime())) return day
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 function fmtRole(role: string): string {
@@ -117,7 +129,7 @@ function SubmissionsChart({ data }: { data: { date: string; count: number }[] })
         return indices.map(i => {
           const d = data[i]
           const cx = PAD.left + i * (chartW / data.length) + (chartW / data.length) / 2
-          const label = new Date(d.date + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+          const label = fmtDayLabel(d.date)
           return (
             <text key={d.date} x={cx} y={H - 4} textAnchor="middle" fontSize={9} fill="#94A3B8">
               {label}

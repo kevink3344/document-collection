@@ -110,6 +110,9 @@ function convertPlaceholders(rawSql: string, params: unknown[]): { sql: string; 
  *  - datetime/smalldatetime columns as JS Date objects — convert to ISO string
  *  - NVARCHAR columns with DEFAULT GETDATE() store SQL Server locale date strings
  *    like "Jul 11 2026  8:26PM" — convert to ISO string so the client can parse them.
+ *  - DATE columns come back as JS Date objects at UTC midnight — keep them as
+ *    "YYYY-MM-DD" so day-grouped rows (e.g. reports trend) stay parseable and
+ *    do not shift a day when rendered in a non-UTC browser timezone.
  * Normalize all so existing comparisons and JWT payloads work correctly.
  */
 // Matches SQL Server's implicit datetime→varchar format: "Mon DD YYYY HH:MMAM/PM"
@@ -121,14 +124,20 @@ function normalizeRow<T>(row: T): T {
     if (typeof v === 'boolean') {
       out[k] = v ? 1 : 0
     } else if (v instanceof Date) {
-      // datetime/datetime2 columns come back as JS Date objects
-      out[k] = v.toISOString().replace('T', ' ').slice(0, 19)
+      // datetime/datetime2 columns come back as JS Date objects.
+      // DATE columns are always midnight UTC — emit a plain calendar date.
+      out[k] = v.getUTCHours() === 0 && v.getUTCMinutes() === 0 && v.getUTCSeconds() === 0 && v.getUTCMilliseconds() === 0
+        ? v.toISOString().slice(0, 10)
+        : v.toISOString().replace('T', ' ').slice(0, 19)
     } else if (typeof v === 'string' && MSSQL_DATE_STRING_RE.test(v.trim())) {
       // NVARCHAR column with DEFAULT GETDATE() — convert to ISO format
       // Insert space before AM/PM so JS Date can parse it: "Jul 11 2026 12:37AM" → "Jul 11 2026 12:37 AM"
       const cleaned = v.trim().replace(/([AP]M)$/, ' $1')
       const d = new Date(cleaned)
       out[k] = isNaN(d.getTime()) ? v : d.toISOString().replace('T', ' ').slice(0, 19)
+    } else if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T00:00:00(\.0+)?Z$/.test(v.trim())) {
+      // DATE column serialized as an ISO timestamp at midnight UTC
+      out[k] = v.trim().slice(0, 10)
     } else if (typeof v === 'string' && /^\d+$/.test(v)) {
       // BIGINT columns come back as digit strings from mssql.
       // Only convert columns whose names indicate they hold integer values —
